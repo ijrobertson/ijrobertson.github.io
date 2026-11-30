@@ -2336,6 +2336,16 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         let currentUserName = '';
         let activeConversationId = null;
         let latestConversations = []; // newest chat-list snapshot (see clearViewedChatUnread)
+        // Where a reload on returning to the app (lib/firebaseClient.js) or
+        // for an app update (js/app-shell.js) should land: the chat that was
+        // open, else the chat list (never a stale ?conversationId= link).
+        window.__lbResumeUrl = () => {
+            const container = document.querySelector('.messages-container');
+            const chatShown = activeConversationId && (window.innerWidth > 767 || container?.classList.contains('chat-open'));
+            return location.origin + location.pathname + (chatShown ? `?conversationId=${encodeURIComponent(activeConversationId)}` : '');
+        };
+        // Recording a voice note or editing a sent message: never reload underneath it.
+        window.__lbNoResumeReload = () => { try { return recordingActive || !!editingMessage; } catch (e) { return false; } };
         let activeOtherUserId = null;
         let unsubscribeMessages = null;
 

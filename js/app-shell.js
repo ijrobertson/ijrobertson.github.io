@@ -950,7 +950,7 @@ class LbAppShell extends HTMLElement {
 // link hints, but the Cache API and fetch() are both solid there.
 // MUST stay in sync with sw.js's pages cache name if that's ever bumped —
 // a mismatch just makes this silently a no-op, not a functional break.
-const PAGES_CACHE_NAME = "linguabud-pages-v90"; // MUST match sw.js's pages cacheName exactly — see its own history comments
+const PAGES_CACHE_NAME = "linguabud-pages-v91"; // MUST match sw.js's pages cacheName exactly — see its own history comments
 
 function prefetchSiblingTabs(items, activeId) {
   if (!("caches" in window) || !("serviceWorker" in navigator)) return;
@@ -1010,9 +1010,13 @@ if ("serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController) return;
-    if (reloadedForNewWorker) return;
-    reloadedForNewWorker = true;
-    window.location.reload();
+    if (reloadedForNewWorker || window.__lbReloading) return;
+    reloadedForNewWorker = window.__lbReloading = true;
+    // Come back to the same place (e.g. the open chat — see __lbResumeUrl
+    // in messages.html and the resume handling in lib/firebaseClient.js).
+    let target = location.href;
+    try { target = (window.__lbResumeUrl && window.__lbResumeUrl()) || location.href; } catch (e) {}
+    if (target !== location.href) location.replace(target); else window.location.reload();
   });
   const checkForUpdate = () => {
     navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update().catch(() => {}));
