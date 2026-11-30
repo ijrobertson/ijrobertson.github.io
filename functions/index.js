@@ -205,26 +205,39 @@ async function sendPushToUser(db, uid, data) {
  * alongside the push payload so sw.js can badge the icon without the app
  * needing to be open — see sw.js's push handler).
  *
- * `unreadCount` is incremented by the client in a second write *after* the
- * message document is created (see messages.html's sendMessage), so this
- * Cloud Function — triggered by the message doc's creation — can race ahead
- * of that second write. Rather than trust a fresh read of the current
- * conversation's unreadCount (which might not include this message yet),
- * the caller passes in the pre-message count for the current conversation
- * and this function adds exactly 1 for the message that triggered it, then
- * sums every *other* conversation's count fresh from Firestore. That makes
- * the total exact regardless of which write has landed first.
+ * The sender's app adds 1 to unreadCount in a second write just after the
+ * message doc is created (same write that sets lastMessageTime). This
+ * function usually runs AFTER that write has landed, so it must not blindly
+ * add 1 on top (2026-11-30: it did, so every push badged one too many, and the
+ * badge stayed too high until the app was next opened). Every count is read
+ * fresh here; 1 is added only when this conversation's lastMessageTime is
+ * still older than the message, i.e. the sender's write hasn't landed yet.
  */
-async function computeUnreadBadgeCount(db, recipientId, currentConversationId, currentConversationUnreadBefore) {
+function toMillis(t) {
+  if (!t) return 0;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (t instanceof Date) return t.getTime();
+  const n = new Date(t).getTime();
+  return isNaN(n) ? 0 : n;
+}
+
+async function computeUnreadBadgeCount(db, recipientId, currentConversationId, message) {
   const snap = await db.collection('conversations')
     .where('participants', 'array-contains', recipientId)
     .get();
-  let total = currentConversationUnreadBefore + 1;
+  let total = 0;
+  let sawCurrent = false;
   snap.forEach((docSnap) => {
-    if (docSnap.id === currentConversationId) return; // accounted for above
     const c = docSnap.data();
-    total += (c.unreadCount && c.unreadCount[recipientId]) || 0;
+    let n = (c.unreadCount && c.unreadCount[recipientId]) || 0;
+    if (docSnap.id === currentConversationId) {
+      sawCurrent = true;
+      if (toMillis(c.lastMessageTime) < toMillis(message && message.timestamp)) n += 1; // sender's +1 not in yet
+    }
+    if (n > 0) total += n;
+    else if (c.markedUnread && c.markedUnread[recipientId] === true) total += 1; // same rule as the app
   });
+  if (!sawCurrent) total += 1;
   return total;
 }
 
@@ -574,8 +587,7 @@ exports.sendMessageNotification = onDocumentCreated(
           // notification via a stable per-conversation `tag` (+ renotify:
           // false) instead of suppressing it outright, so there's still no
           // spam and no silent-push violation.
-          const currentConversationUnreadBefore = (conversation.unreadCount && conversation.unreadCount[recipientId]) || 0;
-          const badgeCount = await computeUnreadBadgeCount(admin.firestore(), recipientId, conversationId, currentConversationUnreadBefore);
+          const badgeCount = await computeUnreadBadgeCount(admin.firestore(), recipientId, conversationId, message);
           await sendPushToUser(admin.firestore(), recipientId, {
             url: '/messages',
             conversationId,

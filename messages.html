@@ -2301,12 +2301,13 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             ref,
             uploadBytesResumable,
             getDownloadURL,
-            reconnectFirestore
+            reconnectFirestore,
+            increment
         } from './lib/firebaseClient.js';
         import { messagingBlocked, isApprovedInstructor } from './js/messaging-access.js';
         import './js/app-shell.js';
         import { initPush, showMessageBanner } from './js/push-notifications.js';
-        import { setAppBadgeCount } from './js/unread-messages.js';
+        import { setAppBadgeCount, countUnread, keepUnreadFresh } from './js/unread-messages.js';
         import { startPresenceHeartbeat, watchPresence, formatPresenceLabel, isEffectivelyOnline } from './js/presence.js';
 
         const conversationsList = document.getElementById('conversationsList');
@@ -2334,6 +2335,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         let currentUser = null;
         let currentUserName = '';
         let activeConversationId = null;
+        let latestConversations = []; // newest chat-list snapshot (see clearViewedChatUnread)
         let activeOtherUserId = null;
         let unsubscribeMessages = null;
 
@@ -3095,8 +3097,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     });
 
                     liveConversationsArrived = true;
+                    latestConversations = conversations;
                     renderConversations(conversations);
                     saveStoredChatList(conversations);
+                    clearViewedChatUnread();
                 }, (error) => {
                     console.error('Error loading conversations:', error);
                     clearTimeout(stallTimer);
@@ -3708,16 +3712,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                         read: false
                     });
 
-                    const newUnreadCount = convData.unreadCount || {};
-                    otherParticipants.forEach(participantId => {
-                        newUnreadCount[participantId] = (newUnreadCount[participantId] || 0) + 1;
-                    });
-
-                    await setDoc(doc(db, 'conversations', conversationId), {
+                    await updateDoc(doc(db, 'conversations', conversationId), {
                         lastMessage: callText,
                         lastMessageTime: new Date(),
-                        unreadCount: newUnreadCount
-                    }, { merge: true });
+                        ...unreadIncrements(otherParticipants)
+                    });
                 } catch (error) {
                     console.error('Error sending video call request:', error);
                 }
@@ -3805,20 +3804,25 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             resetUnreadCount(conversationId);
         }
 
+        // Unread counts are changed one person's key at a time, never by
+        // writing back the whole unreadCount map (2026-11-30). The old
+        // read-then-write-the-map version used whatever copy of the chat this
+        // device had — possibly days old in an app left open — and so put
+        // back counts the other person had already cleared, which is why the
+        // badge showed more messages than were really unread.
+        function unreadIncrements(ids) {
+            const changes = {};
+            ids.forEach((id) => { changes[`unreadCount.${id}`] = increment(1); });
+            return changes;
+        }
+
         async function resetUnreadCount(conversationId) {
             try {
-                const convDoc = await getDoc(doc(db, 'conversations', conversationId));
-                if (!convDoc.exists()) return;
-
-                const convData = convDoc.data();
-                const newUnreadCount = convData.unreadCount || {};
-                newUnreadCount[currentUser.uid] = 0;
-
                 // Opening a chat also clears a manual "mark as unread".
-                await setDoc(doc(db, 'conversations', conversationId), {
-                    unreadCount: newUnreadCount,
-                    markedUnread: { [currentUser.uid]: false }
-                }, { merge: true });
+                await updateDoc(doc(db, 'conversations', conversationId), {
+                    [`unreadCount.${currentUser.uid}`]: 0,
+                    [`markedUnread.${currentUser.uid}`]: false
+                });
             } catch (error) {
                 console.error('Error resetting unread count:', error);
             }
@@ -4670,7 +4674,42 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         // rather than a real atomic batch — each is idempotent, and the only
         // failure mode is a message staying on a single checkmark until the
         // next snapshot, not any real data corruption.
+        // Is this chat actually on screen right now? (2026-11-30) A chat
+        // stays "active" after the phone's back button (its listener keeps
+        // running) and while the app sits in the background, so messages
+        // arriving then were being marked read — and, the other way round,
+        // messages that arrived while you WERE looking at the chat stayed in
+        // the unread count/badge until you left and reopened it.
+        function isChatInView(conversationId) {
+            if (!conversationId || conversationId !== activeConversationId) return false;
+            if (document.visibilityState !== 'visible') return false;
+            if (window.innerWidth > 767) return true; // desktop: chat panel always shown
+            const container = document.querySelector('.messages-container');
+            return !!container && container.classList.contains('chat-open');
+        }
+
+        // Messages that arrive in the chat you're looking at are read, so
+        // their unread count goes straight back to 0. Driven by the chat-list
+        // listener (it sees the sender's +1 land, whichever order things
+        // arrive in) and by coming back to the app.
+        let clearingUnreadFor = null;
+        function clearViewedChatUnread() {
+            const id = activeConversationId;
+            if (!isChatInView(id)) return;
+            markIncomingMessagesRead(id, lastServerMessagesByConv.get(id) || []);
+            const conv = latestConversations.find((c) => c.id === id);
+            if (!conv || !(conv.unreadCount?.[currentUser.uid] > 0) || clearingUnreadFor === id) return;
+            clearingUnreadFor = id;
+            updateDoc(doc(db, 'conversations', id), { [`unreadCount.${currentUser.uid}`]: 0 })
+                .catch((e) => console.error('Error clearing unread count:', e))
+                .finally(() => { if (clearingUnreadFor === id) clearingUnreadFor = null; });
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && currentUser) clearViewedChatUnread();
+        });
+
         async function markIncomingMessagesRead(conversationId, messages) {
+            if (!isChatInView(conversationId)) return;
             const unread = messages.filter(m => m.senderId !== currentUser.uid && m.read === false);
             if (unread.length === 0) return;
             try {
@@ -4915,17 +4954,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     ...(optimisticMessage.replyTo ? { replyTo: optimisticMessage.replyTo } : {}),
                 });
 
-                const newUnreadCount = convData.unreadCount || {};
-                otherParticipants.forEach(participantId => {
-                    const currentCount = newUnreadCount[participantId] || 0;
-                    newUnreadCount[participantId] = currentCount + 1;
-                });
-
-                await setDoc(doc(db, 'conversations', conversationId), {
+                await updateDoc(doc(db, 'conversations', conversationId), {
                     lastMessage: optimisticMessage.text,
                     lastMessageTime: new Date(),
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                    ...unreadIncrements(otherParticipants)
+                });
                 // Marks this browser as an engaged user (js/install-nudge.js).
                 try { localStorage.setItem('lb-engaged', '1'); } catch (_) {}
 
@@ -5088,13 +5121,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     ...(optimisticMessage.replyTo ? { replyTo: optimisticMessage.replyTo } : {}),
                 });
 
-                const newUnreadCount = convData.unreadCount || {};
-                otherParticipants.forEach(id => { newUnreadCount[id] = (newUnreadCount[id] || 0) + 1; });
-                await setDoc(doc(db, 'conversations', conversationId), {
+                await updateDoc(doc(db, 'conversations', conversationId), {
                     lastMessage: '📷 Photo',
                     lastMessageTime: new Date(),
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                    ...unreadIncrements(otherParticipants)
+                });
 
                 URL.revokeObjectURL(optimisticMessage._previewUrl);
             } catch (error) {
@@ -5861,14 +5892,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     ...(replyTo ? { replyTo } : {}),
                 });
 
-                const newUnreadCount = convData.unreadCount || {};
-                otherParticipants.forEach(id => { newUnreadCount[id] = (newUnreadCount[id] || 0) + 1; });
-
-                await setDoc(doc(db, 'conversations', conversationId), {
+                await updateDoc(doc(db, 'conversations', conversationId), {
                     lastMessage: '🎤 Audio message',
                     lastMessageTime: new Date(),
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                    ...unreadIncrements(otherParticipants)
+                });
 
             } catch (err) {
                 console.error('Error sending audio message:', err);
@@ -6086,15 +6114,15 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             // first answer used to clear the home-screen badge).
             onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
                 if (snapshot.metadata.fromCache) return;
-                _unreadMsgCount = 0;
-                snapshot.forEach((doc) => {
-                    const conv = doc.data();
-                    if (conv.unreadCount && conv.unreadCount[auth.currentUser.uid]) {
-                        _unreadMsgCount += conv.unreadCount[auth.currentUser.uid];
-                    } else if (conv.markedUnread && conv.markedUnread[auth.currentUser.uid] === true) {
-                        _unreadMsgCount += 1; // a chat marked unread counts as one, like WhatsApp
-                    }
-                });
+                applyUnreadTotal(countUnread(snapshot.docs, auth.currentUser.uid));
+            });
+            // Re-check with the server on every return to the app (see
+            // keepUnreadFresh in js/unread-messages.js).
+            keepUnreadFresh(auth.currentUser.uid, applyUnreadTotal);
+        }
+
+        function applyUnreadTotal(total) {
+                _unreadMsgCount = total;
 
                 const messagesLink = document.getElementById('messagesLink');
                 const unreadCount = document.getElementById('unreadCount');
@@ -6123,7 +6151,6 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 }
 
                 _updateProfileBadge();
-            });
         }
 
         function loadPendingRequests() {
