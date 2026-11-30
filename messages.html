@@ -1652,7 +1652,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             ref,
             uploadBytesResumable,
             getDownloadURL,
-            reconnectFirestore
+            reconnectFirestore,
+            increment
         } from './lib/firebaseClient.js';
         import { messagingBlocked, isApprovedInstructor } from './js/messaging-access.js';
 
@@ -1888,7 +1889,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                         conversations.push({ id: doc.id, ...doc.data() });
                     });
 
+                    latestConversations = conversations;
                     renderConversations(conversations);
+                    clearViewedChatUnread();
                 });
             } catch (error) {
                 console.error('Error loading conversations:', error);
@@ -2275,16 +2278,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                         read: false
                     });
 
-                    const newUnreadCount = convData.unreadCount || {};
-                    otherParticipants.forEach(participantId => {
-                        newUnreadCount[participantId] = (newUnreadCount[participantId] || 0) + 1;
-                    });
-
-                    await setDoc(doc(db, 'conversations', conversationId), {
+                    await updateDoc(doc(db, 'conversations', conversationId), {
                         lastMessage: callText,
                         lastMessageTime: new Date(),
-                        unreadCount: newUnreadCount
-                    }, { merge: true });
+                        ...unreadIncrements(otherParticipants)
+                    });
                 } catch (error) {
                     console.error('Error sending video call request:', error);
                 }
@@ -2346,28 +2344,61 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             resetUnreadCount(conversationId);
         }
 
+        // Unread counts are changed one person's key at a time, never by
+        // writing back the whole unreadCount map (2026-11-30, same fix as the
+        // app): the old read-then-write-the-map version could put back counts
+        // the other person had already cleared, so unread badges showed more
+        // messages than were really unread.
+        function unreadIncrements(ids) {
+            const changes = {};
+            ids.forEach((id) => { changes[`unreadCount.${id}`] = increment(1); });
+            return changes;
+        }
+
         async function resetUnreadCount(conversationId) {
             try {
-                const convDoc = await getDoc(doc(db, 'conversations', conversationId));
-                if (!convDoc.exists()) return;
-
-                const convData = convDoc.data();
-                const newUnreadCount = convData.unreadCount || {};
-                newUnreadCount[currentUser.uid] = 0;
-
-                await setDoc(doc(db, 'conversations', conversationId), {
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                await updateDoc(doc(db, 'conversations', conversationId), {
+                    [`unreadCount.${currentUser.uid}`]: 0
+                });
             } catch (error) {
                 console.error('Error resetting unread count:', error);
             }
         }
+
+        // Is this chat actually on screen? Messages that arrive while it is
+        // are read (count stays 0); ones that arrive while the tab is in the
+        // background or after the phone back button stay unread.
+        function isChatInView(conversationId) {
+            if (!conversationId || conversationId !== activeConversationId) return false;
+            if (document.visibilityState !== 'visible') return false;
+            if (window.innerWidth > 767) return true;
+            const container = document.querySelector('.messages-container');
+            return !!container && container.classList.contains('chat-open');
+        }
+        let latestConversations = [];
+        const latestMessagesByConv = new Map();
+        let clearingUnreadFor = null;
+        function clearViewedChatUnread() {
+            const id = activeConversationId;
+            if (!isChatInView(id)) return;
+            markIncomingMessagesRead(id, latestMessagesByConv.get(id) || []);
+            const conv = latestConversations.find((c) => c.id === id);
+            if (!conv || !(conv.unreadCount?.[currentUser.uid] > 0) || clearingUnreadFor === id) return;
+            clearingUnreadFor = id;
+            updateDoc(doc(db, 'conversations', id), { [`unreadCount.${currentUser.uid}`]: 0 })
+                .catch((e) => console.error('Error clearing unread count:', e))
+                .finally(() => { if (clearingUnreadFor === id) clearingUnreadFor = null; });
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && currentUser) clearViewedChatUnread();
+        });
 
         // Flips `read` to true on messages from the other person once they're
         // on screen, including ones that arrive while the chat is open. The
         // server uses this to skip the "new message" email for messages you've
         // already seen (see sendPendingMessageEmails in functions/index.js).
         async function markIncomingMessagesRead(conversationId, messages) {
+            if (!isChatInView(conversationId)) return;
             const unread = messages.filter(m => m.senderId !== currentUser.uid && m.read === false);
             if (unread.length === 0) return;
             try {
@@ -2422,6 +2453,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     });
 
                     // Non-blocking — only writes if there are unread incoming messages
+                    latestMessagesByConv.set(conversationId, messages);
                     markIncomingMessagesRead(conversationId, messages);
 
                     // Fetch all sender data in parallel
@@ -2546,19 +2578,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     read: false
                 });
 
-                // Build unreadCount update object
-                const newUnreadCount = convData.unreadCount || {};
-                otherParticipants.forEach(participantId => {
-                    const currentCount = newUnreadCount[participantId] || 0;
-                    newUnreadCount[participantId] = currentCount + 1;
-                });
-
                 // Update conversation with last message and increment unread count for recipients
-                await setDoc(doc(db, 'conversations', conversationId), {
+                await updateDoc(doc(db, 'conversations', conversationId), {
                     lastMessage: text,
                     lastMessageTime: new Date(),
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                    ...unreadIncrements(otherParticipants)
+                });
 
                 // Email notifications are now handled automatically by Cloud Function
                 // when the message document is created in Firestore
@@ -3225,14 +3250,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     read: false
                 });
 
-                const newUnreadCount = convData.unreadCount || {};
-                otherParticipants.forEach(id => { newUnreadCount[id] = (newUnreadCount[id] || 0) + 1; });
-
-                await setDoc(doc(db, 'conversations', conversationId), {
+                await updateDoc(doc(db, 'conversations', conversationId), {
                     lastMessage: '🎤 Audio message',
                     lastMessageTime: new Date(),
-                    unreadCount: newUnreadCount
-                }, { merge: true });
+                    ...unreadIncrements(otherParticipants)
+                });
 
             } catch (err) {
                 console.error('Error sending audio message:', err);
@@ -3389,14 +3411,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 ...(batchIndex > 0 ? { batchIndex } : {})
             });
 
-            const newUnreadCount = convData.unreadCount || {};
-            otherParticipants.forEach(id => { newUnreadCount[id] = (newUnreadCount[id] || 0) + 1; });
-
-            await setDoc(doc(db, 'conversations', conversationId), {
+            await updateDoc(doc(db, 'conversations', conversationId), {
                 lastMessage: '📷 Photo',
                 lastMessageTime: new Date(),
-                unreadCount: newUnreadCount
-            }, { merge: true });
+                ...unreadIncrements(otherParticipants)
+            });
         }
 
         // Lightbox for viewing a shared image full-size — one element reused
