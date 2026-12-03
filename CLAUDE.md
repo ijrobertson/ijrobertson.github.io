@@ -11,6 +11,21 @@ Lingua Bud (linguabud.com) is a static website for language learning resources a
 - Student dashboard
 - Firebase-based authentication and data storage
 
+## Current State (read this first)
+
+The repo has grown beyond a static resource site. It is now a **language-tutoring marketplace** (Stripe Connect / Wise payouts, bookings, Agora video lessons, messaging, referrals, reviews, admin tools) built on Firebase project `linguabud-9a942`, with Cloud Functions in `functions/` (Node 20). Parts of the sections below describe the older, simpler site; where they conflict with this section or `docs/ARCHITECTURE.md`, the latter win.
+
+- Language hubs are `learn-<language>.html` (not `New[Language]Page.html`, which is legacy). Links are extensionless (`learn-french`, `/dashboard`).
+- Roles: `users.role` = `student` | `instructor`; admins are listed in `admins/{uid}`. `users`/`instructors` docs are private; public pages read `publicUsers`/`publicInstructors` (kept in sync by Cloud Functions).
+- Money: student pays price + $1 fee; instructor commission 15% (10% lifetime for first 50 "founding" instructors).
+- The mobile/PWA app (app.linguabud.com) lives elsewhere but shares rules and functions with this repo.
+- Never run scripts in `functions/` that send email or move money (`send-*`, `backfill-*`, `test-wise-payout.js`) without explicit approval.
+- Don't push to `main` (auto-deploys to GitHub Pages) unless asked.
+
+Further context:
+- `docs/ARCHITECTURE.md` — page families, Firestore collections, Cloud Functions, money rules, secrets.
+- `docs/PROJECT_MEMORY.md` — decisions, gotchas, working agreements. Update it when you learn something durable.
+
 ## Technology Stack
 
 - **Frontend**: Static HTML/CSS/JavaScript (no build process)
@@ -174,7 +189,7 @@ The site is deployed automatically via GitHub Pages:
 
 ## Important Notes
 
-- **No build tools**: This is a static site with no npm, webpack, or compilation
+- **No build tools**: The frontend is static with no webpack or compilation (`package.json` only holds serve/emulator/deploy scripts; `functions/` has its own npm project)
 - **Inline scripts**: Most JavaScript is embedded in HTML files, not separate .js files (except for libraries)
 - **Firebase config is public**: The API keys in lib/firebaseClient.js are safe to commit (client-side Firebase apps use security rules, not secret keys)
 - **Browser imports**: Use ES module imports with full URLs for Firebase SDK
