@@ -1042,6 +1042,31 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
                 profileData = { id: profileSnap.id, ...profileSnap.data() };
 
+                // Admins only: parent accounts' public copy is just name + photo, so
+                // fill in the rest from users/{uid}. Firestore rules let only the
+                // owner and admins read that doc, so nobody else gets more (2026-12-07).
+                if (user && user.uid !== profileUid) {
+                    try {
+                        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+                        if (adminSnap.exists()) {
+                            const fullSnap = await getDoc(doc(db, 'users', profileUid));
+                            if (fullSnap.exists()) {
+                                const f = fullSnap.data();
+                                for (const k of ['about_me', 'country', 'native_country', 'languages_spoken', 'languages_learning', 'interests']) {
+                                    if (f[k] !== undefined && profileData[k] === undefined) profileData[k] = f[k];
+                                }
+                                if (f.accountType === 'parent') {
+                                    const note = document.createElement('div');
+                                    note.textContent = 'Admin view: parent account (books lessons for a minor). Only you and the parent can see these details; everyone else sees just the name and photo.';
+                                    note.style.cssText = 'background:#e6f7f7;color:#0b6664;border:1px solid #20bcba;border-radius:8px;padding:10px 14px;margin:0 auto 18px;max-width:700px;font-size:0.9rem;';
+                                    const heroBox = document.querySelector('.profile-hero .container');
+                                    if (heroBox) heroBox.insertBefore(note, heroBox.firstChild);
+                                }
+                            }
+                        }
+                    } catch (_) {}
+                }
+
                 // If logged in (and not own profile), attach own language data for compat
                 if (user && user.uid !== profileUid) {
                     try {
