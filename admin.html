@@ -590,7 +590,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     <div class="admin-card">
                         <div class="admin-card-header">
                             <h5><i class="fas fa-user-graduate" style="color:#20bcba;margin-right:8px;"></i>Students <span id="studentCountBadge" style="font-size:0.8rem;font-weight:600;color:#20bcba;"></span></h5>
-                            <input type="text" class="search-input" id="userSearch" placeholder="Search by name or email…" oninput="filterUsers()">
+                            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                                <label style="margin:0;font-size:0.85rem;color:#113448;cursor:pointer;white-space:nowrap;"><input type="checkbox" id="parentsOnly" onchange="filterUsers()" style="margin-right:5px;vertical-align:middle;">Parent accounts only <span id="parentCountBadge" style="color:#0b6664;font-weight:600;"></span></label>
+                                <input type="text" class="search-input" id="userSearch" placeholder="Search by name or email…" oninput="filterUsers()">
+                            </div>
                         </div>
                         <div style="overflow-x:auto;">
                             <table class="admin-table">
@@ -2266,7 +2269,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     .filter(u => u.role === 'student');
                 const countEl = document.getElementById('studentCountBadge');
                 if (countEl) countEl.textContent = `(${allUsersCache.length})`;
-                renderUsersTable(allUsersCache);
+                const pc = document.getElementById('parentCountBadge');
+                if (pc) pc.textContent = `(${allUsersCache.filter(u => u.accountType === 'parent').length})`;
+                window.filterUsers();
             } catch (err) {
                 tbody.innerHTML = `<tr><td colspan="5" style="color:red;padding:1rem;">Error: ${escHtml(err.message)}</td></tr>`;
             }
@@ -2288,16 +2293,22 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 const joined   = formatJoined(u, '—');
                 const flagLabel = u.flagged ? 'Unflag' : 'Flag';
                 const flagIcon  = u.flagged ? '<span style="color:#dc3545;margin-right:4px;">🚩</span>' : '';
+                // Parent accounts (minors' lessons) are hidden from Connect, so this
+                // badge + View link is how admins see them (2026-12-07).
+                const parentBadge = u.accountType === 'parent'
+                    ? ' <span title="Parent account (books for a minor; hidden from Connect)" style="background:#e6f7f7;color:#0b6664;border:1px solid #20bcba;border-radius:10px;padding:1px 8px;font-size:0.72rem;font-weight:600;margin-left:4px;">Parent</span>'
+                    : '';
                 return `<tr>
                     <td>
                         <img src="${escHtml(avatar)}" class="table-avatar" style="margin-right:8px;">
-                        ${flagIcon}${escHtml(u.name || u.email || u.id)}<br>
+                        ${flagIcon}${escHtml(u.name || u.email || u.id)}${parentBadge}<br>
                         <small style="color:#999;">${escHtml(u.email || '')}</small>
                     </td>
                     <td>${escHtml(spoken)}</td>
                     <td>${escHtml(learning)}</td>
                     <td>${escHtml(joined)}</td>
                     <td>
+                        <a class="btn-flag mr-1" style="display:inline-block;text-decoration:none;border-color:#20bcba;color:#0b6664;" href="learner-profile?id=${encodeURIComponent(u.id)}" target="_blank" rel="noopener" title="Open profile in a new tab">View</a>
                         <button class="btn-flag mr-1" title="${flagLabel} user" onclick="doFlagUser(${jsArg(u.id)},'users',${jsArg(u.name || '')},${!u.flagged})">
                             ${flagLabel}
                         </button>
@@ -2310,9 +2321,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
         window.filterUsers = function() {
             const q = document.getElementById('userSearch').value.toLowerCase();
+            const parentsOnly = document.getElementById('parentsOnly')?.checked;
             const filtered = allUsersCache.filter(u =>
+                (!parentsOnly || u.accountType === 'parent') && (
                 (u.name || '').toLowerCase().includes(q) ||
-                (u.email || '').toLowerCase().includes(q)
+                (u.email || '').toLowerCase().includes(q))
             );
             renderUsersTable(filtered);
         };
