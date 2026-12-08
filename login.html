@@ -401,6 +401,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     <!-- Parent/guardian account (2026-11-22): lessons for a child. The parent
          still confirms they're 18+ above. Enforced in firestore.rules. -->
+    <!-- 2026-12-08: parent sign-up PAUSED (Ian) until there's real demand for
+         children's lessons. Flip PARENT_SIGNUP_ENABLED in the script to bring the
+         box back; existing parent accounts keep working (rules/backend unchanged). -->
+    <div id="parent-contact-note" style="display: none; margin-top: 1rem; font-size: 0.85rem; color: #666;">
+      Booking lessons for a child? <a href="mailto:support@linguabud.com?subject=Lessons%20for%20my%20child" style="color:#0b6664;">Contact us</a>.
+    </div>
     <div id="parent-checkbox-container" class="checkbox-container" style="display: none;">
       <input type="checkbox" id="parent-checkbox" />
       <label for="parent-checkbox">I'm a parent or guardian creating this account to book lessons for my child
@@ -644,6 +650,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   const ageCont        = document.getElementById('age-checkbox-container');
   const parentCont     = document.getElementById('parent-checkbox-container');
   const parentBox      = document.getElementById('parent-checkbox');
+  const parentNote     = document.getElementById('parent-contact-note');
+  const PARENT_SIGNUP_ENABLED = false; // paused 2026-12-08 — set true to show the parent/guardian box again
   const termsCont      = document.getElementById('terms-checkbox-container');
   const ageBox         = document.getElementById('age-checkbox');
   const termsBox       = document.getElementById('terms-checkbox');
@@ -706,7 +714,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     countryCont.style.display  = isSignup ? 'block' : 'none';
     langSection.style.display  = isSignup ? 'block' : 'none';
     ageCont.style.display      = isSignup ? 'flex'  : 'none';
-    parentCont.style.display   = isSignup ? 'flex'  : 'none';
+    parentCont.style.display   = (isSignup && PARENT_SIGNUP_ENABLED) ? 'flex'  : 'none';
+    parentNote.style.display   = (isSignup && !PARENT_SIGNUP_ENABLED) ? 'block' : 'none';
     parentBox.checked = false;
     termsCont.style.display    = isSignup ? 'flex'  : 'none';
     document.getElementById('instructor-cta').style.display = isSignup ? 'block' : 'none';
@@ -839,11 +848,11 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         };
         // Parent/guardian account: permanently off Connect and closed to
         // messages from anyone but instructors (enforced in firestore.rules).
-        if (parentBox.checked) {
+        if (PARENT_SIGNUP_ENABLED && parentBox.checked) {
           userData.accountType = 'parent';
           userData.acceptingRequests = false;
         }
-        safeSetStorage('lb-account-type', parentBox.checked ? 'parent' : '');
+        safeSetStorage('lb-account-type', (PARENT_SIGNUP_ENABLED && parentBox.checked) ? 'parent' : '');
         await setDoc(doc(db, 'users', user.uid), userData);
 
         // ── Invite (referral program) — see js/referral.js ──────────────
