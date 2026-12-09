@@ -944,28 +944,44 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         bubble.setAttribute('dir', 'auto');
         bubble.setAttribute('translate', 'no');
 
+        // May be called more than once (re-fetches, cache then server data): must be idempotent.
+        // One <img> per slot (updated in place) and ONE greeting timer, never stacked.
+        var people = FEATURED.map(function (f) { return { hi: f.hi }; });
+        var imgs = [];
+        var started = false;
+        function greet() {
+            if (document.hidden) return;
+            var idx = k++ % people.length, u = people[idx];
+            bubble.textContent = u.hi;
+            var s = SLOTS[idx];
+            bubble.style.left = s[0] + '%';
+            bubble.style.top = 'calc(' + s[1] + '% - ' + Math.round(s[2] * scale / 2 + 4) + 'px)';
+            bubble.classList.add('show');
+            clearTimeout(hideT);
+            hideT = setTimeout(function () { bubble.classList.remove('show'); }, 1700);
+        }
+        var k = 0, hideT = null;
+
         window.lbHeroMembers = function (byId) {
-            var people = FEATURED.map(function (f) { var u = byId[f.uid] || {}; return { avatar_url: u.avatar_url || u.avatar, hi: f.hi }; });
-            people.forEach(function (u, i) {
-                if (!u.avatar_url) return;
-                var img = new Image();
-                img.alt = '';
-                img.decoding = 'async';
-                img.onload = function () { img.classList.add('on'); };
-                img.src = u.avatar_url || u.avatar;
-                avs[i].appendChild(img);
+            FEATURED.forEach(function (f, i) {
+                var u = byId[f.uid] || {};
+                var url = u.avatar_url || u.avatar;
+                if (!url) return;
+                var img = imgs[i];
+                if (!img) {
+                    img = imgs[i] = new Image();
+                    img.alt = '';
+                    img.decoding = 'async';
+                    img.onload = function () { img.classList.add('on'); };
+                    avs[i].appendChild(img);
+                }
+                if (img.getAttribute('data-src') !== url) {
+                    img.setAttribute('data-src', url);
+                    img.src = url;
+                }
             });
-            if (!people.length) return;
-            var k = 0;
-            function greet() {
-                var idx = k++ % people.length, u = people[idx];
-                bubble.textContent = u.hi;
-                var s = SLOTS[idx];
-                bubble.style.left = s[0] + '%';
-                bubble.style.top = 'calc(' + s[1] + '% - ' + Math.round(s[2] * scale / 2 + 4) + 'px)';
-                bubble.classList.add('show');
-                setTimeout(function () { bubble.classList.remove('show'); }, 1700);
-            }
+            if (started) return;
+            started = true;
             greet();
             if (!reduced) setInterval(greet, 2300);
         };
