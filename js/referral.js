@@ -129,7 +129,7 @@ export function showReferralNotice(text, ok = true) {
 //   updatePaymentInvite(el, { instructorId, creditApplied, onApplied })
 //   el: the empty <div> in the payment step.
 let paymentInviteBusy = false;
-export async function updatePaymentInvite(el, { instructorId, creditApplied, onApplied }) {
+export async function updatePaymentInvite(el, { instructorId, creditApplied, onApplied, onFreeLesson }) {
   if (!el) return;
   el.innerHTML = '';
   el.style.margin = '0.6rem 0 0.2rem';
@@ -139,21 +139,26 @@ export async function updatePaymentInvite(el, { instructorId, creditApplied, onA
     p.textContent = text;
     return p;
   };
-  if (creditApplied) { el.appendChild(status('✓ Invite code applied — thank you!', true)); return; }
-  // Already linked to an instructor (any) → nothing to enter here.
-  try {
-    const snap = auth.currentUser ? await getDoc(doc(db, 'users', auth.currentUser.uid)) : null;
-    if (snap && snap.exists() && snap.data().referredByInstructorId) return;
-  } catch (e) { return; }
+  // Invite codes only work for a student who isn't linked to an instructor yet;
+  // the promo code FREE (first lesson free) works for anyone who hasn't used it.
+  let canInvite = !creditApplied;
+  if (canInvite) {
+    try {
+      const snap = auth.currentUser ? await getDoc(doc(db, 'users', auth.currentUser.uid)) : null;
+      if (snap && snap.exists() && snap.data().referredByInstructorId) canInvite = false;
+    } catch (e) { return; }
+  }
+  if (creditApplied) el.appendChild(status('✓ Invite code applied — thank you!', true));
+  if (!canInvite && typeof onFreeLesson !== 'function') return;
   const toggle = document.createElement('button');
   toggle.type = 'button';
-  toggle.textContent = 'Have an invite code from this instructor?';
+  toggle.textContent = canInvite ? 'Have a promo or invite code?' : 'Have a promo code?';
   toggle.style.cssText = 'background:none;border:none;padding:0;color:#0b6664;font-size:0.9rem;font-weight:600;text-decoration:underline;cursor:pointer;';
   const form = document.createElement('div');
   form.hidden = true;
   form.style.cssText = 'margin-top:0.45rem;';
   form.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-    '<input type="text" class="pay-invite-input" placeholder="Invite code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" style="flex:1;min-width:140px;font-size:16px;padding:0.45rem 0.6rem;border:1px solid #ced4da;border-radius:6px;">' +
+    '<input type="text" class="pay-invite-input" placeholder="Enter code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" style="flex:1;min-width:140px;font-size:16px;padding:0.45rem 0.6rem;border:1px solid #ced4da;border-radius:6px;">' +
     '<button type="button" class="pay-invite-apply" style="padding:0.45rem 1rem;background:#20bcba;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">Apply</button></div>';
   const msg = document.createElement('div');
   el.append(toggle, form, msg);
@@ -165,6 +170,24 @@ export async function updatePaymentInvite(el, { instructorId, creditApplied, onA
     if (!code || paymentInviteBusy) { input.focus(); return; }
     paymentInviteBusy = true; apply.disabled = true;
     msg.replaceChildren(status('Checking…'));
+    // Promo code: first lesson free.
+    if (code.toUpperCase() === 'FREE' && typeof onFreeLesson === 'function') {
+      const r = await checkFreeLessonCode(code, instructorId);
+      paymentInviteBusy = false; apply.disabled = false;
+      if (r.valid) {
+        msg.replaceChildren(status('✓ Code applied — your first lesson is free!', true));
+        form.hidden = true; toggle.hidden = true;
+        onFreeLesson(r);
+      } else {
+        msg.replaceChildren(status(r.message, false));
+      }
+      return;
+    }
+    if (!canInvite) {
+      paymentInviteBusy = false; apply.disabled = false;
+      msg.replaceChildren(status("We couldn't find that code. Please check the spelling.", false));
+      return;
+    }
     const r = await registerReferralCode(code, instructorId);
     paymentInviteBusy = false; apply.disabled = false;
     if (r.success || r.reason === 'already_with_instructor') {
@@ -177,4 +200,82 @@ export async function updatePaymentInvite(el, { instructorId, creditApplied, onA
   };
   apply.addEventListener('click', go);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+}
+
+// ── Promo code FREE: first lesson free (2026-12-09) ──────────────────────
+// Server side: functions/freeLesson.js (checkFreeLessonCode, bookFreeLesson).
+// One free lesson per student; the instructor is paid by Lingua Bud.
+const FREE_MESSAGES = {
+  ended: 'This offer has ended.',
+  full: 'Sorry, all of the free first lessons for this offer have been claimed.',
+  already_used: "You've already used your free first lesson. Each student gets one.",
+  had_lessons: 'The free first lesson is for students who have not booked a lesson yet.',
+  instructor_unavailable: "This instructor can't take a free lesson right now. Please choose another instructor.",
+  own_account: "You can't book a free lesson with yourself.",
+  too_soon: 'That time is too soon for this instructor. Please choose a later time.',
+  slot_taken: 'Sorry, that time was just booked by someone else. Please choose another time.',
+};
+function freeErrorInfo(err) {
+  const reason = err && err.details && err.details.reason;
+  return { reason: reason || 'error', message: FREE_MESSAGES[reason] || (err && err.message && !/^internal$/i.test(err.message) ? err.message : 'Could not check the code right now. Please try again.') };
+}
+
+// → { valid:true, lessonAmountCents, currency } | { valid:false, message }
+export async function checkFreeLessonCode(code, instructorId) {
+  if (!auth.currentUser) return { valid: false, message: 'Please sign in first.' };
+  try {
+    const { data } = await httpsCallable(functions, 'checkFreeLessonCode')({ code, instructorId });
+    if (data && data.valid) return data;
+    return { valid: false, message: (data && FREE_MESSAGES[data.reason]) || "We couldn't find that code. Please check the spelling." };
+  } catch (err) {
+    console.warn('[Promo] checkFreeLessonCode failed:', err && err.message);
+    return { valid: false, message: freeErrorInfo(err).message };
+  }
+}
+
+// Booking-summary changes once FREE is accepted: price crossed out, total
+// "Free", no card form. The page's Pay & Book button then books the lesson via
+// submitFreeLesson (window.__lbFreeLesson is the page's cue).
+export function enterFreeLessonMode(info) {
+  const $ = (id) => document.getElementById(id);
+  window.__lbFreeLesson = true;
+  const price = $('pay-lesson-price');
+  if (price) { const t = price.textContent; price.innerHTML = ''; const s = document.createElement('s'); s.textContent = t; price.appendChild(s); }
+  const fee = $('pay-platform-fee'); if (fee) fee.textContent = 'Waived';
+  const total = $('pay-price'); if (total) total.textContent = 'Free';
+  ['payment-element-loading', 'payment-element-wrapper', 'pay-details-head', 'pay-details-rule'].forEach((id) => { const n = $(id); if (n) n.style.display = 'none'; });
+  const err = $('payment-error-msg'); if (err) err.style.display = 'none';
+  const btn = $('pay-book-btn');
+  if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-gift"></i> Book my free lesson'; }
+}
+
+// Back to the normal paid state (called when the payment step is rebuilt).
+export function exitFreeLessonMode() {
+  window.__lbFreeLesson = false;
+  ['pay-details-head', 'pay-details-rule'].forEach((id) => { const n = document.getElementById(id); if (n) n.style.display = ''; });
+}
+
+// → { ok:true, bookingId } | { ok:false, message }
+export async function submitFreeLesson({ instructorId, lessonStart, instructorTimezone, studentTimezone }) {
+  try {
+    const { data } = await httpsCallable(functions, 'bookFreeLesson')({
+      instructorId, lessonStart: new Date(lessonStart).toISOString(),
+      instructorTimezone: instructorTimezone || null, studentTimezone: studentTimezone || null,
+    });
+    return { ok: true, bookingId: data.bookingId };
+  } catch (err) {
+    console.warn('[Promo] bookFreeLesson failed:', err && err.message);
+    return { ok: false, message: freeErrorInfo(err).message };
+  }
+}
+
+// Success panel (pages that have one); returns true if it was shown.
+export function showFreeLessonSuccess() {
+  const box = document.getElementById('payment-success-msg');
+  if (!box) return false;
+  const h = box.querySelector('h5'); if (h) h.textContent = 'Your free lesson is booked!';
+  const p = box.querySelector('p'); if (p) p.innerHTML = 'Enjoy your first lesson with us.<br>Redirecting you to your bookings…';
+  ['payment-element-wrapper', 'payment-error-msg'].forEach((id) => { const n = document.getElementById(id); if (n) n.style.display = 'none'; });
+  box.style.display = 'block';
+  return true;
 }

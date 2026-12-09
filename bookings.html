@@ -1309,6 +1309,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             if (booking.myRole === 'student') {
                 if (isTrial) {
                     amountHtml = `<div class="lesson-detail-row"><i class="fas fa-gift" style="color:#2e7d32;"></i><span style="color:#2e7d32;font-weight:700;">Cost: Free</span></div>`;
+                } else if (booking.freeLesson) {
+                    amountHtml = `<div class="lesson-detail-row"><i class="fas fa-gift" style="color:#2e7d32;"></i><span style="color:#2e7d32;font-weight:700;">Cost: Free first lesson</span></div>`;
                 } else if (booking.amount) {
                     amountHtml = `<div class="lesson-detail-row"><i class="fas fa-receipt"></i><span>Paid: ${escapeHtml(formatAmount(booking.amount, booking.currency))}</span></div>`;
                 }
