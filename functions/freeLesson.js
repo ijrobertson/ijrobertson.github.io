@@ -28,6 +28,7 @@
 // Nothing here touches Stripe PaymentIntents, the webhook or referral credits.
 
 const admin = require('firebase-admin');
+const { FieldValue } = require('firebase-admin/firestore');
 const { Resend } = require('resend');
 
 const PROMO_CODE = 'FREE';
@@ -203,7 +204,7 @@ async function bookFreeLesson(request, { HttpsError, getStripe }) {
   const claimRef = db.collection('promoClaims').doc(uid);
   const campaignRef = db.collection('promoCampaigns').doc(PROMO_CODE);
   const earningRef = db.collection('earnings').doc(`free_${bookingRef.id}`);
-  const FV = admin.firestore.FieldValue;
+  const FV = FieldValue;
 
   await db.runTransaction(async (tx) => {
     const [claimSnap, campSnap] = await Promise.all([tx.get(claimRef), tx.get(campaignRef)]);
@@ -245,6 +246,10 @@ async function bookFreeLesson(request, { HttpsError, getStripe }) {
       instructorSeen: false,
       studentSeen: false,
     });
+    // Same mirror syncBookedSlot writes, now, so the time can't be double-booked while that trigger catches up.
+    tx.set(db.collection('bookedSlots').doc(bookingRef.id), {
+      instructorId, dateTime: start, durationMinutes: 60, status: 'confirmed',
+    });
     tx.create(earningRef, {
       instructorId,
       instructorName: instructor.name || '',
@@ -280,7 +285,7 @@ async function bookFreeLesson(request, { HttpsError, getStripe }) {
  * refunded. Returns { creditRestored, instructorKeeps }.
  */
 async function applyFreeLessonCancel(db, bookingId, booking, refundPercent) {
-  const FV = admin.firestore.FieldValue;
+  const FV = FieldValue;
   const earningRef = db.collection('earnings').doc(`free_${bookingId}`);
   const out = { creditRestored: false, instructorKeeps: false };
 
@@ -366,7 +371,7 @@ async function payFreeLessonStripePayouts(db, getStripe) {
         metadata: { earningId: d.id, bookingId: e.bookingId, instructorId: e.instructorId, freeLesson: 'true' },
       }, { idempotencyKey: `free-lesson-earning-${d.id}` });
       await d.ref.update({
-        payoutStatus: 'paid', paidAt: admin.firestore.FieldValue.serverTimestamp(),
+        payoutStatus: 'paid', paidAt: FieldValue.serverTimestamp(),
         stripeTransferId: transfer.id, payoutError: null,
       });
       results.push([d.id, 'paid']);
@@ -377,7 +382,7 @@ async function payFreeLessonStripePayouts(db, getStripe) {
       const alertNow = Date.now() - alertedAt > 24 * 3600000;
       await d.ref.update({
         payoutAttempts: attempts, payoutError: String(err.message || err).slice(0, 300),
-        ...(alertNow ? { payoutAlertedAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+        ...(alertNow ? { payoutAlertedAt: FieldValue.serverTimestamp() } : {}),
       }).catch(() => {});
       if (alertNow) await alertAdmin(`Paying ${e.instructorName || e.instructorId} for a free first lesson failed: ${err.message}. If Stripe says the balance is too low, add funds to the Stripe balance; the payout is retried every hour.`);
       results.push([d.id, 'error']);
