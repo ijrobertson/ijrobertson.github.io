@@ -277,23 +277,22 @@ function createInstructorCard(instructor) {
 
     return card;
 }
-// ── Spanish order (2026-11-18, Ian's choice) ─────────────────────────────
-// On spanish-tutors, learn-spanish and instructors?language=Spanish: these
-// six first, in this order, then every other Spanish instructor by most
-// recent sign-in (publicUsers.lastActiveAt), so long-inactive instructors
-// sink to the bottom and get fewer bookings they might miss.
+// ── Spanish order (2026-11-18; revised 2026-12-09, Ian's choice) ─────────
+// On spanish-tutors, learn-spanish and instructors?language=Spanish:
+// Veronica first; then instructors who can actually be booked (they have
+// open availability) before those who can't (e.g. Melany, who hasn't
+// updated hers); within each group, most recent sign-in first
+// (publicUsers.lastActiveAt). Long-inactive instructors sink, so students
+// book people who will actually show up. Ian is no longer pinned.
 export const SPANISH_PINNED_IDS = [
-    'doxDE7putWSNb8FsQMJgctyVrHD3', // Ian Jack
-    'OEujQqqzQmQYetsjExPUWFdcK552', // Melany Quintana
     'BnPoHjDVasZlWhhft8Ohr0eYJy22', // Veronica Monroy Martinez
-    'njp0QrFfRwhB76J7onZ3tt0YTym1', // Melissa
-    '2zo8BNoviLfo8Ld9JbxJUV8gJb62', // Alicia Velásquez
-    'E0ZH8A0BiQe51wwh2tuzaDkJUMd2', // Sara Hoyos
 ];
 // lastActive: { [uid]: milliseconds } — see lastActiveMapFrom().
 export function sortSpanishRecommended(list, lastActive = {}) {
     const rank = (id) => { const i = SPANISH_PINNED_IDS.indexOf(id); return i === -1 ? Infinity : i; };
+    const bookable = (i) => (getNextAvailableDate(availabilityMap[i.id]) ? 0 : 1);
     return list.sort((a, b) => (rank(a.id) - rank(b.id))
+        || (bookable(a) - bookable(b))
         || ((lastActive[b.id] || 0) - (lastActive[a.id] || 0))
         || (recommendedScore(b) - recommendedScore(a)));
 }
