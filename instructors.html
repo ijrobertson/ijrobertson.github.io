@@ -1597,7 +1597,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         const LB_H12 = !(window.lbI18n && window.lbI18n.locale);
         const lbF = (template, vars) => window.lbI18n ? window.lbI18n.f(template, vars) : template.replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? vars[k] : m));
         import { db, auth, functions, collection, getDocs, onAuthStateChanged, signOut, doc, getDoc, getDocFromServer, addDoc, query, where, orderBy, limit, onSnapshot, httpsCallable } from './lib/firebaseClient.js';
-        import { updatePaymentInvite } from './js/referral.js';
+        import { updatePaymentInvite, enterFreeLessonMode, exitFreeLessonMode, submitFreeLesson, showFreeLessonSuccess } from './js/referral.js';
         import { rememberBooking } from './js/add-to-calendar.js';
         import './js/app-shell.js';
         import { initPush } from './js/push-notifications.js';
@@ -2476,6 +2476,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             document.getElementById('payment-element-wrapper').style.display = 'none';
             document.getElementById('payment-element').innerHTML = '';
             const payInviteEl = document.getElementById('pay-invite'); if (payInviteEl) payInviteEl.innerHTML = '';
+            exitFreeLessonMode();
             document.getElementById('payment-error-msg').style.display = 'none';
             document.getElementById('pay-lesson-price').textContent = 'Loading...';
             document.getElementById('pay-platform-fee').textContent = '$1.00';
@@ -2514,7 +2515,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 updatePaymentInvite(document.getElementById('pay-invite'), {
                     instructorId: currentInstructorId,
                     creditApplied: piResult.data.referralCreditApplied === true,
-                    onApplied: () => confirmBooking(selectedSlot)
+                    onApplied: () => confirmBooking(selectedSlot),
+                    onFreeLesson: () => enterFreeLessonMode()
                 });
 
                 // Update with server-authoritative amounts only when all three are present
@@ -2590,6 +2592,34 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             const payBookBtn = document.getElementById('pay-book-btn');
             if (payBookBtn) {
                 payBookBtn.addEventListener('click', async () => {
+                    // Promo code FREE accepted: book the first lesson with no payment (functions/freeLesson.js)
+                    if (window.__lbFreeLesson && selectedSlot) {
+                        payBookBtn.disabled = true;
+                        payBookBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Booking...';
+                        document.getElementById('payment-error-msg').style.display = 'none';
+                        const r = await submitFreeLesson({
+                            instructorId: currentInstructorId,
+                            lessonStart: selectedSlot.startTime,
+                            instructorTimezone: instructorAvailability && instructorAvailability.timezone,
+                            studentTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+                        });
+                        if (!r.ok) {
+                            const errEl = document.getElementById('payment-error-msg');
+                            errEl.textContent = r.message;
+                            errEl.style.display = 'block';
+                            payBookBtn.disabled = false;
+                            payBookBtn.innerHTML = '<i class="fas fa-gift"></i> Book my free lesson';
+                            return;
+                        }
+                        rememberBooking({ id: r.bookingId, start: selectedSlot.startTime, minutes: 60, instructorName: currentInstructorName, trial: false });
+                        selectedSlot = null; stripeElements = null; stripeInstance = null;
+                        showFreeLessonSuccess();
+                        payBookBtn.style.display = 'none';
+                        document.getElementById('back-to-calendar-btn').style.display = 'none';
+                        document.getElementById('close-booking-btn').style.display = 'none';
+                        setTimeout(() => { window.location.href = 'bookings'; }, 2500);
+                        return;
+                    }
                     if (!stripeElements || !stripeInstance || !selectedSlot) return;
 
                     payBookBtn.disabled = true;
@@ -3125,9 +3155,9 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                         <!-- Invite code (referral program) — filled by updatePaymentInvite, js/referral.js -->
                         <div id="pay-invite"></div>
 
-                        <hr style="margin: 1rem 0;">
+                        <hr id="pay-details-rule" style="margin: 1rem 0;">
 
-                        <h6 style="color: #333; margin-bottom: 1rem; font-weight: 700;">
+                        <h6 id="pay-details-head" style="color: #333; margin-bottom: 1rem; font-weight: 700;">
                             <i class="fas fa-lock" style="color: #20bcba;"></i> Payment Details
                         </h6>
 

@@ -7,6 +7,7 @@ const { google } = require('googleapis');
 const { processLessonReminders } = require('./lessonReminders');
 const { processStreakReminders } = require('./streakReminders');
 const { noteMissingBooking, processBookingRecovery } = require('./bookingRecovery');
+const freeLesson = require('./freeLesson');
 
 // Initialize Firebase Admin
 admin.initializeApp();
@@ -738,6 +739,10 @@ exports.sendBookingNotification = onDocumentCreated(
 
       // Format payment amount (only relevant for paid lessons)
       const amountStr = amount ? `$${(amount / 100).toFixed(2)} ${(currency || 'USD').toUpperCase()}` : '';
+      // Free first lesson (code FREE): the student pays nothing and the instructor is paid in full by Lingua Bud.
+      const isFreeLesson = booking.freeLesson === true;
+      const instructorPayLine = isFreeLesson ? 'Free first lesson (Lingua Bud promotion): you will still be paid your full rate by Lingua Bud after the lesson' : (amountStr ? `${amountStr} (confirmed)` : '');
+      const studentPayLine = isFreeLesson ? 'Free first lesson 🎉' : amountStr;
 
       // Phone/app notification to the instructor (only reaches devices where
       // they turned notifications on). Own try/catch: a push failure must
@@ -1139,8 +1144,8 @@ Lingua Bud | linguabud.com
                             <p style="margin: 0 0 10px 0; color: #333333; font-size: 16px;">
                               <strong>Time:</strong> ${formattedTime}
                             </p>
-                            ${amountStr ? `<p style="margin: 0; color: #333333; font-size: 16px;">
-                              <strong>Payment:</strong> ${amountStr} (confirmed)
+                            ${instructorPayLine ? `<p style="margin: 0; color: #333333; font-size: 16px;">
+                              <strong>Payment:</strong> ${instructorPayLine}
                             </p>` : ''}
                           </div>
 
@@ -1196,7 +1201,7 @@ ${studentName} has booked a lesson with you and payment has been confirmed.
 Student: ${studentName}
 Date: ${formattedDate}
 Time: ${formattedTime}
-${amountStr ? `Payment: ${amountStr} (confirmed)` : ''}
+${instructorPayLine ? `Payment: ${instructorPayLine}` : ''}
 
 Add to Google Calendar: ${instructorCalendar.googleCalendarUrl}
 (A .ics calendar file is also attached — open it to add to Outlook, Apple Calendar, or any other app)
@@ -1277,8 +1282,8 @@ View your upcoming lesson: https://linguabud.com/bookings
                               <p style="margin: 0 0 10px 0; color: #333333; font-size: 16px;">
                                 <strong>Time:</strong> ${formattedTime}
                               </p>
-                              ${amountStr ? `<p style="margin: 0; color: #333333; font-size: 16px;">
-                                <strong>Amount Paid:</strong> ${amountStr}
+                              ${studentPayLine ? `<p style="margin: 0; color: #333333; font-size: 16px;">
+                                <strong>${isFreeLesson ? 'Price' : 'Amount Paid'}:</strong> ${studentPayLine}
                               </p>` : ''}
                             </div>
 
@@ -1334,7 +1339,7 @@ Your lesson with ${instructor.name || 'your instructor'} has been confirmed and 
 Instructor: ${instructor.name || 'Your Instructor'}
 Date: ${formattedDate}
 Time: ${formattedTime}
-${amountStr ? `Amount Paid: ${amountStr}` : ''}
+${studentPayLine ? `${isFreeLesson ? 'Price' : 'Amount Paid'}: ${studentPayLine}` : ''}
 
 Add to Google Calendar: ${studentCalendar.googleCalendarUrl}
 (A .ics calendar file is also attached — open it to add to Outlook, Apple Calendar, or any other app)
@@ -3376,7 +3381,7 @@ exports.cancelBooking = onCall(async (request) => {
   // ── Cancel or adjust Wise earnings still awaiting payout ────────────────
   // If the Wise payout has already been sent (payoutStatus = 'paid' / 'processing'),
   // we cannot auto-reverse it — the admin must handle that manually.
-  if (isWisePayout && refundPercent > 0 && !earningsForBookingSnap.empty) {
+  if (isWisePayout && refundPercent > 0 && !earningsForBookingSnap.empty && booking.freeLesson !== true) {
     try {
       const nowTs = admin.firestore.FieldValue.serverTimestamp();
       const pendingEarnings = earningsForBookingSnap.docs.filter(
@@ -3423,6 +3428,22 @@ exports.cancelBooking = onCall(async (request) => {
     return (cents / 100).toLocaleString('en-US', { style: 'currency', currency: currency.toUpperCase() });
   };
   const refundAmountStr = formatCurrency(refundAmountCents, booking.currency);
+  const isFreeBooking = booking.freeLesson === true;
+
+  // Free first lesson (code FREE): no payment to refund; settle the instructor's
+  // pay and give the student's free credit back when a paid lesson would have
+  // been fully refunded.
+  let freeCancel = null;
+  if (booking.freeLesson === true) {
+    refundLabel = refundPercent >= 100
+      ? 'Free first lesson cancelled in time: your free lesson is restored'
+      : 'Free first lesson cancelled late: your free lesson is used';
+    try {
+      freeCancel = await freeLesson.applyFreeLessonCancel(admin.firestore(), bookingId, booking, refundPercent);
+    } catch (freeErr) {
+      console.error('[FreeLesson] cancel handling failed:', freeErr);
+    }
+  }
 
   await bookingRef.update({
     status: 'cancelled',
@@ -3521,10 +3542,18 @@ exports.cancelBooking = onCall(async (request) => {
       // Also notify student of their refund status (reuse already-fetched profile)
       if (studentProfileSnap.exists && studentProfileSnap.data().email) {
         const student = studentProfileSnap.data();
-        const refundNote = refundPercent === 0
+        const refundNote = isFreeBooking
+          ? (refundPercent >= 100
+              ? `No payment was charged. Your <strong>free first lesson has been restored</strong>: enter the code FREE when you book again.`
+              : `No payment was charged. Because this was cancelled less than 24 hours before the lesson, your free first lesson counts as used.`)
+          : refundPercent === 0
           ? `Per our <a href="https://linguabud.com/refund-policy" style="color:#20bcba;">cancellation policy</a>, no refund is issued for cancellations within 12 hours of the lesson.`
           : `<strong>${refundPercent === 100 ? 'A full refund' : 'A 50% refund'}${refundAmountStr ? ` of ${refundAmountStr}` : ''}</strong> has been issued to your original payment method and should appear within 5–10 business days.`;
-        const refundNotePlain = refundPercent === 0
+        const refundNotePlain = isFreeBooking
+          ? (refundPercent >= 100
+              ? 'No payment was charged. Your free first lesson has been restored: enter the code FREE when you book again.'
+              : 'No payment was charged. Because this was cancelled less than 24 hours before the lesson, your free first lesson counts as used.')
+          : refundPercent === 0
           ? 'Per our cancellation policy, no refund is issued for cancellations within 12 hours of the lesson.'
           : `${refundPercent === 100 ? 'A full refund' : 'A 50% refund'}${refundAmountStr ? ` of ${refundAmountStr}` : ''} has been issued to your original payment method and should appear within 5–10 business days.`;
         await resend.emails.send({
@@ -3570,12 +3599,16 @@ exports.cancelBooking = onCall(async (request) => {
         const student = studentProfileSnap.data();
         const instructorSnap = await admin.firestore().collection('instructors').doc(booking.instructorId).get();
         const instructorName = instructorSnap.exists ? (instructorSnap.data().name || 'Your instructor') : 'Your instructor';
-        const refundNote = stripeRefundId
+        const refundNote = isFreeBooking
+          ? `No payment was charged. Your <strong>free first lesson has been restored</strong>: enter the code FREE when you book again.`
+          : stripeRefundId
           ? `A <strong>full refund${refundAmountStr ? ` of ${refundAmountStr}` : ''}</strong> has been issued to your original payment method and should appear within 5–10 business days.`
           : booking.paymentStatus === 'paid'
             ? `A full refund will be processed to your original payment method within 5–10 business days.`
             : `No payment was charged for this lesson.`;
-        const refundNotePlain = stripeRefundId
+        const refundNotePlain = isFreeBooking
+          ? 'No payment was charged. Your free first lesson has been restored: enter the code FREE when you book again.'
+          : stripeRefundId
           ? `A full refund${refundAmountStr ? ` of ${refundAmountStr}` : ''} has been issued to your original payment method and should appear within 5–10 business days.`
           : booking.paymentStatus === 'paid'
             ? `A full refund will be processed to your original payment method within 5–10 business days.`
@@ -4154,6 +4187,9 @@ async function getVerifiedPaymentIntent(booking) {
  * covers earnings created before createEarningsRecord verified payments.
  */
 async function unpayableEarningReason(db, earning, seenPaymentIntents) {
+  // Free first lessons (code FREE) have no student payment: checked against
+  // the booking + promo claim instead (freeLesson.js).
+  if (earning.freeLesson === true) return freeLesson.unpayableFreeEarningReason(db, earning);
   if (!earning.bookingId) return 'no booking linked';
   const bookingSnap = await db.collection('bookings').doc(earning.bookingId).get();
   if (!bookingSnap.exists) return 'booking not found';
@@ -6318,4 +6354,19 @@ exports.normalizeMessageTime = onDocumentCreated('conversations/{convId}/message
     if (lastMs !== null && Math.abs(lastMs - sent.getTime()) <= 5000) tx.update(convRef, { lastMessageTime: fixed });
   });
   console.log(`[normalizeMessageTime] ${event.params.convId}/${event.params.msgId}: sender clock off by ${Math.round((sent - received) / 1000)}s, corrected`);
+});
+
+
+// ── Free first lesson (code FREE) — see freeLesson.js ───────────────────────
+exports.checkFreeLessonCode = onCall((request) => freeLesson.checkFreeLessonCode(request, { HttpsError }));
+exports.bookFreeLesson = onCall((request) => freeLesson.bookFreeLesson(request, { HttpsError, getStripe }));
+exports.adminFreeLessonSummary = onCall(async (request) => {
+  await assertAdmin(request);
+  return freeLesson.adminFreeLessonSummary(admin.firestore());
+});
+// Pays Stripe instructors for free lessons once the lesson is over (Wise instructors go
+// through the weekly Wise run).
+exports.payFreeLessonStripePayouts = onSchedule('every 60 minutes', async () => {
+  const results = await freeLesson.payFreeLessonStripePayouts(admin.firestore(), getStripe);
+  if (results.length) console.log('[FreeLesson] Stripe payouts:', JSON.stringify(results));
 });
