@@ -9,7 +9,7 @@
 <link rel="icon" href="images/NuevoFavicon.png">
 <style>
   body { margin:0; font-family:'Open Sans',Arial,sans-serif; color:#333; background:#f4f8f8; line-height:1.6; }
-  header { background:#113448; color:#fff; padding:calc(28px + env(safe-area-inset-top,0px)) 20px 28px; text-align:center; }
+  header { background:#113448; color:#fff; padding:18px 20px 28px; text-align:center; }
   header h1 { margin:0; font-size:1.6rem; } header p { margin:6px 0 0; opacity:.85; }
   main { max-width:760px; margin:0 auto; padding:20px 16px 48px; }
   section { background:#fff; border-radius:14px; padding:20px; margin-bottom:16px; box-shadow:0 2px 8px rgba(17,52,72,.07); }
@@ -24,9 +24,16 @@
   a { color:#127c7a; } li { margin-bottom:6px; }
   .btn { display:inline-block; background:#20bcba; color:#fff; font-weight:700; text-decoration:none; padding:12px 28px; border-radius:8px; }
   footer { text-align:center; }
+  .lang-switch { display:flex; justify-content:center; gap:8px; background:#113448; padding:calc(12px + env(safe-area-inset-top,0px)) 12px 0; }
+  .lang-switch button { font:inherit; font-size:.9rem; padding:8px 18px; border-radius:20px; border:1px solid #20bcba; background:transparent; color:#fff; cursor:pointer; }
+  .lang-switch button[aria-pressed="true"] { background:#20bcba; font-weight:700; }
 </style>
 </head>
 <body>
+<div class="lang-switch" role="group" aria-label="Language / Idioma">
+  <button type="button" data-set="en">English</button><button type="button" data-set="es">Español</button>
+</div>
+<div data-guide="en" lang="en">
 <header>
   <h1>How the classroom works</h1>
   <p>A two-minute tour for instructors and students</p>
@@ -35,7 +42,7 @@
   <section>
     <h2>Before the lesson</h2>
     <ol>
-      <li>Open <strong>My Bookings</strong> (the <strong>Calendar</strong> tab in the app) and tap <strong>Join Now</strong>. Instructors can join <strong>30 minutes</strong> early; students can join <strong>5 minutes</strong> early.</li>
+      <li>Open <strong>My Bookings</strong> (the <strong>Calendar</strong> tab in the app) and tap <strong>Join Now</strong>. Instructors can join <strong>30 minutes</strong> early; students can join <strong>15 minutes</strong> early.</li>
       <li>Allow Lingua Bud to use your camera and microphone when asked.</li>
       <li>On the join screen, check your picture and speak to test your microphone. You can also choose a different camera, microphone or speaker where your device offers it.</li>
       <li>Tap <strong>Join Call</strong>.</li>
@@ -90,5 +97,91 @@
 
   <footer><a class="btn" href="bookings">Go to My Bookings</a></footer>
 </main>
+</div>
+<div data-guide="es" lang="es" hidden>
+<header>
+  <h1>Cómo funciona el aula</h1>
+  <p>Un recorrido de dos minutos para profesores y estudiantes</p>
+</header>
+<main>
+  <section>
+    <h2>Antes de la clase</h2>
+    <ol>
+      <li>Abre <strong>Mis reservas</strong> (la pestaña <strong>Calendario</strong> en la aplicación) y toca <strong>Unirme ahora</strong>. Los profesores pueden entrar <strong>30 minutos</strong> antes; los estudiantes, <strong>15 minutos</strong> antes.</li>
+      <li>Permite que Lingua Bud use tu cámara y tu micrófono cuando te lo pida.</li>
+      <li>En la pantalla de entrada, revisa tu imagen y habla para probar el micrófono. También puedes elegir otra cámara, micrófono o altavoz si tu dispositivo lo permite.</li>
+      <li>Toca <strong>Join Call</strong> (unirse a la llamada).</li>
+    </ol>
+    <p>No hace falta enviar un código de sala: cada persona entra a la misma aula desde su propia reserva.</p>
+  </section>
+
+  <section>
+    <h2>Lo que verás</h2>
+    <p>En una computadora u ordenador:</p>
+    <img src="images/guide/desktop.jpg" width="2400" height="1440" alt="El aula en una computadora, con la fila de botones abajo">
+    <p>En un teléfono (desliza la fila de botones hacia un lado para verlos todos):</p>
+    <img class="phone" src="images/guide/phone.jpg" width="780" height="1520" alt="El aula en un teléfono">
+    <p>La otra persona ocupa la pantalla y tu imagen aparece en el recuadro pequeño. Arriba se muestran el tiempo de la clase y la calidad de tu conexión.</p>
+  </section>
+
+  <section>
+    <h2>Los botones</h2>
+    <dl>
+      <div class="row"><span class="icon"><i class="fas fa-users"></i></span><div><dt>Participantes</dt><dd>Mira quién está en el aula.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-comment-dots"></i></span><div><dt>Chat</dt><dd>Escribe mensajes durante la clase. Es útil para escribir palabras nuevas o compartir un enlace.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-microphone"></i></span><div><dt>Micrófono</dt><dd>Activa o silencia tu micrófono.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-video"></i></span><div><dt>Cámara</dt><dd>Apaga o enciende tu video.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-sync-alt"></i></span><div><dt>Cambiar de cámara</dt><dd>Alterna entre la cámara frontal y la trasera. Solo aparece en dispositivos con más de una.</dd></div></div>
+      <div class="row"><span class="icon leave"><i class="fas fa-phone-slash"></i></span><div><dt>Salir de la llamada</dt><dd>Termina tu participación en la clase.</dd></div></div>
+      <div class="row"><span class="icon teal"><i class="fas fa-dice"></i></span><div><dt>Reto de conversación (Conversation Challenge)</dt><dd>El generador de temas al azar (ver más abajo).</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-chalkboard"></i></span><div><dt>Pizarra</dt><dd>Una pizarra compartida en la que ambas personas pueden dibujar. Elige lápiz o borrador, un color y un grosor. El botón de la papelera la borra.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-desktop"></i></span><div><dt>Compartir pantalla</dt><dd>Muestra diapositivas, un documento o un sitio web. Funciona en computadoras (Chrome, Edge o Firefox), no en la mayoría de los teléfonos.</dd></div></div>
+      <div class="row"><span class="icon"><i class="fas fa-external-link-alt"></i></span><div><dt>Video en ventana flotante</dt><dd>Mantén el video en una ventana pequeña mientras usas otra cosa, si tu navegador lo permite.</dd></div></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>El generador de temas al azar</h2>
+    <img class="phone" src="images/guide/dice.jpg" width="780" height="1520" alt="El panel Conversation Challenge con un tema de ejemplo">
+    <ol>
+      <li>Toca el botón de los dados.</li>
+      <li>Elige una categoría: Speaking (expresión oral), Vocab (vocabulario), Stories (historias), Role Play (juego de roles), Grammar (gramática), Culture (cultura), Pronunciation (pronunciación) o Games (juegos). También puedes dejar <strong>All</strong> (todas).</li>
+      <li>Toca <strong>Roll the Dice</strong> (lanzar los dados). El mismo tema aparece para ambas personas.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Si algo no funciona</h2>
+    <ul>
+      <li><strong>No hay imagen o sonido:</strong> comprueba que tu navegador o teléfono permita usar la cámara y el micrófono; luego sal y vuelve a entrar.</li>
+      <li><strong>El video se entrecorta:</strong> acércate al wifi o apaga la cámara un momento.</li>
+      <li><strong>La llamada se cortó sola:</strong> una llamada se cierra después de 10 minutos sin nadie más, contados desde la hora de inicio de la clase.</li>
+      <li>¿Sigues con problemas? Escribe a <a href="mailto:support@linguabud.com">support@linguabud.com</a>.</li>
+    </ul>
+  </section>
+
+  <footer><a class="btn" href="bookings">Ir a Mis reservas</a></footer>
+</main>
+</div>
+<script>
+(function () {
+  function show(lang) {
+    document.querySelectorAll('[data-guide]').forEach(function (el) { el.hidden = el.dataset.guide !== lang; });
+    document.querySelectorAll('[data-set]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.set === lang)); });
+    document.documentElement.lang = lang;
+    document.title = (lang === 'es' ? 'Cómo funciona el aula' : 'How the classroom works') + ' - Lingua Bud';
+  }
+  var saved = null;
+  try { saved = localStorage.getItem('lb-guide-lang') || localStorage.getItem('lb-lang'); } catch (e) {}
+  var wanted = new URLSearchParams(location.search).get('lang') || saved || navigator.language || 'en';
+  show(wanted.slice(0, 2) === 'es' ? 'es' : 'en');
+  document.querySelectorAll('[data-set]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      show(b.dataset.set);
+      try { localStorage.setItem('lb-guide-lang', b.dataset.set); } catch (e) {}
+    });
+  });
+})();
+</script>
 </body>
 </html>

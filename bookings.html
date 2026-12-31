@@ -1270,10 +1270,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             return 'upcoming';
         }
 
-        // Instructors can open the classroom 30 minutes early to get set up
-        // (students: 5). The lesson is still 'upcoming' until 5 minutes before,
+        // The classroom opens early so people can get set up: instructors 30
+        // minutes, students 15. The lesson is still 'upcoming' until 5 minutes before,
         // so the badge and the Cancel button don't change.
-        const joinLeadMs = (role) => (role === 'instructor' ? 30 : 5) * 60 * 1000;
+        const joinLeadMs = (role) => (role === 'instructor' ? 30 : 15) * 60 * 1000;
 
         function formatLessonTime(lessonTime) {
             return lessonTime.toLocaleString(undefined, {
@@ -1333,7 +1333,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                 btnClass = 'btn-join completed-btn';
                 btnHtml = '<i class="fas fa-check"></i> Completed';
                 btnDisabled = true;
-            } else if (booking.myRole === 'instructor' && Date.now() >= lessonTime.getTime() - joinLeadMs('instructor')) {
+            } else if (Date.now() >= lessonTime.getTime() - joinLeadMs(booking.myRole)) {
                 statusHtml = '<span class="lesson-status-badge status-upcoming"><i class="fas fa-clock"></i> Upcoming</span>';
                 btnClass = 'btn-join live';
                 btnHtml = '<i class="fas fa-video"></i> Join Now';
@@ -1436,7 +1436,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
                     btn.innerHTML = '<i class="fas fa-check"></i> Completed';
                     if (statusWrapper) statusWrapper.innerHTML = '<span class="lesson-status-badge status-completed"><i class="fas fa-check-circle"></i> Completed</span>';
 
-                } else if (card.dataset.myRole === 'instructor' && Date.now() >= lessonTime.getTime() - joinLeadMs('instructor')) {
+                } else if (Date.now() >= lessonTime.getTime() - joinLeadMs(card.dataset.myRole)) {
                     btn.className = 'btn-join live';
                     btn.disabled = false;
                     btn.onclick = () => joinLesson(channelName, false);
