@@ -845,9 +845,26 @@ function hasOtherParticipant() {
 function startCallLimits() {
     state.aloneSince = hasOtherParticipant() ? null : Date.now();
     state.checkinDeadline = Date.now() + CHECKIN_AFTER_MS;
+    loadLessonStart();
     clearInterval(state.callLimitInterval);
     // Deadlines are timestamps, so a throttled background-tab timer still ends the call on time (± a tick)
     state.callLimitInterval = setInterval(checkCallLimits, 1000);
+}
+
+// Waiting alone before a booked lesson starts is expected (instructors can
+// join 30 minutes early), so the alone timer only counts from the start time.
+async function loadLessonStart() {
+    state.lessonStart = 0;
+    if (!state.channelName?.startsWith('lesson-')) return;
+    try {
+        const snap = await getDoc(doc(db, 'bookings', state.channelName.slice('lesson-'.length)));
+        const when = snap.data()?.dateTime;
+        const ms = new Date(when?.toDate ? when.toDate() : when).getTime();
+        // Cap the wait so a far-off booking can't hold a call open for hours
+        if (ms - Date.now() <= 35 * 60 * 1000) state.lessonStart = ms || 0;
+    } catch (err) {
+        console.warn('Could not read the lesson start time', err);
+    }
 }
 
 function stopCallLimits() {
@@ -864,7 +881,8 @@ function checkCallLimits() {
     if (hasOtherParticipant()) state.aloneSince = null;
     else if (state.aloneSince == null) state.aloneSince = now;
 
-    const aloneEndsAt = state.aloneSince != null ? state.aloneSince + ALONE_LIMIT_MS : Infinity;
+    const aloneEndsAt = state.aloneSince != null
+        ? Math.max(state.aloneSince, state.lessonStart || 0) + ALONE_LIMIT_MS : Infinity;
     const kind   = aloneEndsAt <= state.checkinDeadline ? 'alone' : 'checkin';
     const endsAt = Math.min(aloneEndsAt, state.checkinDeadline);
     const remaining = endsAt - now;
